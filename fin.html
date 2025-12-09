@@ -1,0 +1,408 @@
+ <!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Subject-wise Attendance System</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body { background: #f8f9fa; transition: background 0.3s, color 0.3s; }
+    .card { margin-top: 20px; }
+    .badge-date { background: #0d6efd; }
+    #waLinks a { display: block; margin: 6px 0; color: #0d6efd; text-decoration: none; }
+    #waLinks a:hover { text-decoration: underline; }
+    .dark-mode { background: #121212 !important; color: #e0e0e0 !important; }
+    .dark-mode .card { background: #1e1e1e; color: #e0e0e0; }
+    .dark-mode .table { color: #e0e0e0; }
+    .dark-mode .table-dark { background: #333; color: #e0e0e0; }
+    .dark-mode .badge-date { background: #6ea8fe; }
+    .disabled-info { opacity: 0.9; }
+  </style>
+</head>
+<body class="container">
+  <div class="d-flex justify-content-between align-items-center mt-3">
+    <h1 class="text-primary">Subject-wise Attendance System</h1>
+    <button id="toggleDark" class="btn btn-secondary">Toggle Dark Mode</button>
+  </div>
+
+  <!-- Login (no form to avoid reload) -->
+  <div id="loginView" class="card p-4 shadow">
+    <h3>Teacher Login</h3>
+    <div class="mb-3">
+      <label class="form-label" for="loginId">Login ID</label>
+      <input id="loginId" type="text" class="form-control" placeholder="teacher01" autocomplete="off">
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="password">Password</label>
+      <input id="password" type="password" class="form-control" placeholder="pass01" autocomplete="off">
+    </div>
+    <div class="d-flex gap-2">
+      <button id="loginBtn" type="button" class="btn btn-primary">Login</button>
+    </div>
+    <p class="text-muted mt-2 mb-0">Sample accounts: teacher01/pass01 … teacher10/pass10</p>
+    <div id="loginStatus" class="text-danger mt-2"></div>
+  </div>
+
+  <!-- Class & Subject Selection -->
+  <div id="classView" class="card p-4 shadow d-none">
+    <h3>Select Class & Subject</h3>
+    <select id="classSelect" class="form-select mb-3">
+      <option value="AIE">AIE</option>
+      <option value="AID">AID</option>
+      <option value="AID(AARS)">AID(AARS)</option>
+      <option value="AID(CPSS)">AID(CPSS)</option>
+      <option value="AID(QT)">AID(QT)</option>
+      <option value="AID(MEDICAL)">AID(MEDICAL)</option>
+    </select>
+    <select id="subjectSelect" class="form-select mb-3"></select>
+    <button id="proceedClassBtn" type="button" class="btn btn-success">Proceed</button>
+  </div>
+
+  <!-- Attendance -->
+  <div id="attendanceView" class="card p-4 shadow d-none">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h3>Attendance — <span id="className"></span> — <span id="subjectName"></span></h3>
+      <span id="dateBadge" class="badge badge-date"></span>
+    </div>
+
+    <input id="dateInput" type="date" class="form-control mb-3" />
+    <div id="viewInfo" class="alert alert-info d-none disabled-info">Viewing past records. Inputs and actions are disabled.</div>
+
+    <table class="table table-striped table-bordered">
+      <thead class="table-dark">
+        <tr>
+          <th>Roll No</th>
+          <th>Name</th>
+          <th>Absent</th>
+          <th>Attendance % (subject)</th>
+          <th>Phone (editable)</th>
+        </tr>
+      </thead>
+      <tbody id="attendanceBody"></tbody>
+    </table>
+
+    <div class="mt-3 d-flex flex-wrap gap-2">
+      <button class="btn btn-primary" id="submitBtn" type="button">Submit Attendance</button>
+      <button class="btn btn-warning" id="exportBtn" type="button">Export as PDF</button>
+      <button class="btn btn-success" id="messageBtn" type="button">Message Absentees</button>
+    </div>
+
+    <div id="waLinks" class="mt-4"></div>
+  </div>
+
+  <!-- jsPDF -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.1/dist/jspdf.plugin.autotable.min.js"></script>
+
+  <!-- App Script (placed after HTML so elements exist) -->
+  <script>
+    // Dark mode
+    document.getElementById('toggleDark').addEventListener('click', () => {
+      document.body.classList.toggle('dark-mode');
+    });
+
+    // Teacher accounts
+    const TEACHERS = Array.from({ length: 10 }, (_, i) => ({
+      loginId: "teacher" + String(i + 1).padStart(2, "0"),
+      password: "pass" + String(i + 1).padStart(2, "0")
+    }));
+
+    // Generate 20 students per class
+    function generateStudents(className) {
+      return Array.from({ length: 20 }, (_, i) => ({
+        roll: i + 1,
+        name: className + " Student " + (i + 1),
+        phone: "91" + String(9000000000 + i)
+      }));
+    }
+
+    // Subjects
+    const SUBJECTS = {
+      "AIE": ["Mathematics for Computing 1","Computational Physics","Problem Solving & C Programming","Elements of Computing Systems 1","Discrete Mathematics","Foundations of Indian Heritage","Technical Communication","Mastery Over Mind"],
+      "AID": ["Mathematics for Intelligent Systems 1","Computational Mechanics 1","Computational Thinking","Elements of Computing – 1","Introduction to Electrical Engineering","Introduction to Biological Data","Foundations of Indian Heritage","Mastery Over Mind","Technical Communication"],
+      "AID(AARS)": ["Mathematics for Intelligent Systems 1","Computational Thinking, Programming and Problem Solving","Elements of Computing","Foundations of Electrical and Electronics Engineering","Mechanics – Foundations for Robotics","Amrita Value Program I","Mastery Over Mind","Technical Communication"],
+      "AID(CPSS)": ["Mathematics for Intelligence Systems 1","Computational Thinking, Programming and Problem Solving","Elements of Computing – 1","Foundations of Electrical and Electronics Engineering","Mastery Over Mind","Amrita Value Program 1","Introduction to Cyber Physical Systems and Control Theory – 1"],
+      "AID(QT)": ["Mathematics for Intelligent Systems 1","Computational Thinking, Programming and Problem Solving","Elements of Computing","Foundations of Electrical and Electronics Engineering","Mechanics – Foundations for Robotics","Amrita Value Program 1","Mastery Over Mind","Technical Communication"],
+      "AID(MEDICAL)": ["Mathematics for Intelligent Systems 1","Computational Thinking, Programming & Problem Solving","Introduction to Cell Biology, Biochemistry & Anatomy","Research Methodology and Communication for AIME","Foundations in Electrical and Electronic Engg.","Mastery Over Mind","Amrita Value Program I"]
+    };
+
+    // Classes
+    const CLASSES = {
+      "AIE": generateStudents("AIE"),
+      "AID": generateStudents("AID"),
+      "AID(AARS)": generateStudents("AID(AARS)"),
+      "AID(CPSS)": generateStudents("AID(CPSS)"),
+      "AID(QT)": generateStudents("AID(QT)"),
+      "AID(MEDICAL)": generateStudents("AID(MEDICAL)")
+    };
+
+    // Elements
+    const loginView = document.getElementById("loginView");
+    const classView = document.getElementById("classView");
+    const attendanceView = document.getElementById("attendanceView");
+    const loginStatus = document.getElementById("loginStatus");
+    const classSelectEl = document.getElementById("classSelect");
+    const subjectSelectEl = document.getElementById("subjectSelect");
+    const classNameSpan = document.getElementById("className");
+    const subjectNameSpan = document.getElementById("subjectName");
+    const dateBadge = document.getElementById("dateBadge");
+    const attendanceBody = document.getElementById("attendanceBody");
+    const waLinks = document.getElementById("waLinks");
+    const dateInput = document.getElementById("dateInput");
+    const viewInfo = document.getElementById("viewInfo");
+    const submitBtn = document.getElementById("submitBtn");
+    const exportBtn = document.getElementById("exportBtn");
+    const messageBtn = document.getElementById("messageBtn");
+
+    // Helpers
+    function todayStr() {
+      const d = new Date();
+      const tzOffset = d.getTimezoneOffset() * 60000;
+      return new Date(Date.now() - tzOffset).toISOString().slice(0,10); // local date (IST ok)
+    }
+    function metaKey(className, subject) { return "meta:" + className + ":" + subject; }
+    function recordKey(className, subject, dateStr) { return "record:" + className + ":" + subject + ":" + dateStr; }
+    function saveMeta(className, subject, meta) { localStorage.setItem(metaKey(className, subject), JSON.stringify(meta)); }
+    function loadMeta(className, subject) {
+      const raw = localStorage.getItem(metaKey(className, subject));
+      return raw ? JSON.parse(raw) : { totalDays: 0, presentDays: {} };
+    }
+    function saveRecord(className, subject, dateStr, record) {
+      localStorage.setItem(recordKey(className, subject, dateStr), JSON.stringify(record));
+    }
+    function loadRecord(className, subject, dateStr) {
+      const raw = localStorage.getItem(recordKey(className, subject, dateStr));
+      return raw ? JSON.parse(raw) : null;
+    }
+
+    // Populate subjects
+    function populateSubjects() {
+      const cls = classSelectEl.value;
+      subjectSelectEl.innerHTML = "";
+      SUBJECTS[cls].forEach(sub => {
+        const opt = document.createElement("option");
+        opt.textContent = sub;
+        opt.value = sub;
+        subjectSelectEl.appendChild(opt);
+      });
+    }
+    populateSubjects();
+    classSelectEl.addEventListener("change", populateSubjects);
+
+    // LOGIN
+    document.getElementById("loginBtn").addEventListener("click", () => {
+      loginStatus.textContent = "";
+      const u = document.getElementById("loginId").value.trim();
+      const p = document.getElementById("password").value.trim();
+      const ok = TEACHERS.find(t => t.loginId === u && t.password === p);
+      if (ok) {
+        loginView.classList.add("d-none");
+        classView.classList.remove("d-none");
+      } else {
+        loginStatus.textContent = "Invalid credentials. Try teacher01/pass01.";
+      }
+    });
+
+    // Proceed to attendance
+    document.getElementById("proceedClassBtn").addEventListener("click", () => {
+      const selectedClass = classSelectEl.value;
+      const selectedSubject = subjectSelectEl.value;
+      if (!selectedSubject) {
+        alert("Please select a subject.");
+        return;
+      }
+      classNameSpan.textContent = selectedClass;
+      subjectNameSpan.textContent = selectedSubject;
+
+      const today = todayStr();
+      dateInput.setAttribute("max", today);  // future blocked
+      dateInput.value = today;
+      dateBadge.textContent = today;
+
+      classView.classList.add("d-none");
+      attendanceView.classList.remove("d-none");
+
+      renderTable(selectedClass);
+      updatePercentagesFromMeta(selectedClass, selectedSubject);
+      prefillAbsenteesFromRecord(selectedClass, selectedSubject, today);
+      setEditabilityForDate(today);
+      waLinks.innerHTML = "";
+    });
+
+    // Render table
+    function renderTable(className) {
+      attendanceBody.innerHTML = "";
+      CLASSES[className].forEach(s => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${s.roll}</td>
+          <td><input type="text" class="form-control" value="${s.name}" /></td>
+          <td class="text-center"><input type="checkbox" /></td>
+          <td>100%</td>
+          <td><input type="text" class="form-control" value="${s.phone}" placeholder="91XXXXXXXXXX" /></td>
+        `;
+        attendanceBody.appendChild(tr);
+      });
+    }
+
+    // Update percentages
+    function updatePercentagesFromMeta(className, subject) {
+      const meta = loadMeta(className, subject);
+      const rows = attendanceBody.querySelectorAll("tr");
+      rows.forEach((row, idx) => {
+        const roll = CLASSES[className][idx].roll;
+        const total = meta.totalDays || 0;
+        const present = meta.presentDays[roll] || 0;
+        const pct = total > 0 ? Math.round((present / total) * 100) : 100;
+        row.children[3].textContent = pct + "%";
+      });
+    }
+
+    // Prefill absentees
+    function prefillAbsenteesFromRecord(className, subject, dateStr) {
+      const rec = loadRecord(className, subject, dateStr);
+      const rows = attendanceBody.querySelectorAll("tr");
+      rows.forEach((row, idx) => {
+        const cb = row.children[2].querySelector("input");
+        const roll = CLASSES[className][idx].roll;
+        cb.checked = rec ? rec.absentees.some(a => a.roll === roll) : false;
+      });
+    }
+
+    // Toggle editability for past/today
+    function setEditabilityForDate(dateStr) {
+      const today = todayStr();
+      const isToday = (dateStr === today);
+      viewInfo.classList.toggle("d-none", isToday);
+      const rows = attendanceBody.querySelectorAll("tr");
+      rows.forEach(row => {
+        row.children[1].querySelector("input").disabled = !isToday; // name
+        row.children[2].querySelector("input").disabled = !isToday; // absent checkbox
+        row.children[4].querySelector("input").disabled = !isToday; // phone
+      });
+      submitBtn.disabled = !isToday;
+      messageBtn.disabled = !isToday;
+      exportBtn.disabled = false; // always allowed
+    }
+
+    // Date change (past view-only, future blocked via max)
+    dateInput.addEventListener("change", () => {
+      const selectedClass = classNameSpan.textContent;
+      const selectedSubject = subjectNameSpan.textContent;
+      const val = dateInput.value;
+      if (!val) return;
+      dateBadge.textContent = val;
+      prefillAbsenteesFromRecord(selectedClass, selectedSubject, val);
+      updatePercentagesFromMeta(selectedClass, selectedSubject);
+      setEditabilityForDate(val);
+      waLinks.innerHTML = "";
+    });
+
+    // Submit attendance (only today)
+    submitBtn.addEventListener("click", () => {
+      const selectedClass = classNameSpan.textContent;
+      const selectedSubject = subjectNameSpan.textContent;
+      const dateStr = dateBadge.textContent;
+      const today = todayStr();
+      if (dateStr !== today) {
+        alert("You can submit attendance only for today.");
+        return;
+      }
+
+      const meta = loadMeta(selectedClass, selectedSubject);
+      meta.totalDays += 1;
+
+      const rows = attendanceBody.querySelectorAll("tr");
+      const absentees = [];
+
+      rows.forEach((row, idx) => {
+        const roll = CLASSES[selectedClass][idx].roll;
+        const name = row.children[1].querySelector("input").value.trim();
+        const phone = row.children[4].querySelector("input").value.trim();
+        const isAbsent = row.children[2].querySelector("input").checked;
+
+        if (!meta.presentDays[roll]) meta.presentDays[roll] = 0;
+        if (!isAbsent) meta.presentDays[roll] += 1;
+
+        const pct = Math.round((meta.presentDays[roll] / meta.totalDays) * 100);
+        row.children[3].textContent = pct + "%";
+
+        if (isAbsent) absentees.push({ roll, name, phone });
+
+        CLASSES[selectedClass][idx].name = name;
+        CLASSES[selectedClass][idx].phone = phone;
+      });
+
+      saveMeta(selectedClass, selectedSubject, meta);
+      saveRecord(selectedClass, selectedSubject, dateStr, { absentees });
+
+      alert("Attendance submitted for " + selectedClass + " — " + selectedSubject + " on " + dateStr);
+    });
+
+    // Export PDF
+    exportBtn.addEventListener("click", () => {
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF();
+      const dateStr = dateBadge.textContent;
+      const selectedClass = classNameSpan.textContent;
+      const selectedSubject = subjectNameSpan.textContent;
+
+      doc.text("Attendance Report — " + selectedClass + " — " + selectedSubject + " — " + dateStr, 10, 12);
+
+      const rows = Array.from(attendanceBody.querySelectorAll("tr")).map(tr => {
+        const roll = tr.children[0].textContent.trim();
+        const name = tr.children[1].querySelector("input").value.trim();
+        const status = tr.children[2].querySelector("input").checked ? "Absent" : "Present";
+        const pct = tr.children[3].textContent.trim();
+        const phone = tr.children[4].querySelector("input").value.trim();
+        return [roll, name, status, pct, phone];
+      });
+
+      doc.autoTable({
+        head: [["Roll No", "Name", "Status", "Attendance %", "Phone"]],
+        body: rows,
+        startY: 20
+      });
+
+      doc.save(selectedClass + "_" + selectedSubject + "_" + dateStr + ".pdf");
+      alert("PDF downloaded.");
+    });
+
+    // WhatsApp links (disabled on past via setEditabilityForDate)
+    messageBtn.addEventListener("click", () => {
+      const selectedClass = classNameSpan.textContent;
+      const selectedSubject = subjectNameSpan.textContent;
+      const dateStr = dateBadge.textContent;
+      const rows = attendanceBody.querySelectorAll("tr");
+      const absentees = [];
+
+      rows.forEach(row => {
+        const name = row.children[1].querySelector("input").value.trim();
+        const isAbsent = row.children[2].querySelector("input").checked;
+        const phone = row.children[4].querySelector("input").value.trim();
+        if (isAbsent && phone) absentees.push({ name, phone });
+      });
+
+      waLinks.innerHTML = "";
+      if (absentees.length === 0) {
+        waLinks.innerHTML = '<div class="alert alert-info">No absentees or phone numbers missing.</div>';
+        return;
+      }
+
+      const heading = document.createElement("h5");
+      heading.textContent = "WhatsApp Links:";
+      waLinks.appendChild(heading);
+
+      absentees.forEach(s => {
+        const msg = encodeURIComponent("Hi " + s.name + ", you were marked absent on " + dateStr + " for " + selectedClass + " — " + selectedSubject + ".");
+        const waUrl = "https://wa.me/" + s.phone + "?text=" + msg;
+        const link = document.createElement("a");
+        link.href = waUrl;
+        link.target = "_blank";
+        link.textContent = "Message " + s.name;
+        waLinks.appendChild(link);
+      });
+    });
+  </script>
+</body>
+</html>
